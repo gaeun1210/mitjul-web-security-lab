@@ -2,25 +2,22 @@
 
 > ⚠️ **교육·실습용 프로젝트입니다.** `app/vulnerable/` 는 학습 목적으로 **의도적으로 취약하게** 만든 코드이며,
 > 실제 서비스로 배포하거나 공개 인터넷에 노출하지 마세요. 반드시 격리된 로컬(VM) 환경에서만, 본인 소유의 가상 데이터로만 실행하세요.
-> 제작: 김가은 (Gaeun Kim) · 개인 보안 학습 포트폴리오.
+> 제작: 김가은 (Gaeun Kim).
 
 > 책에서 밑줄 친 문장을 모아 공유하는 커뮤니티 "밑줄"을 **일부러 취약하게** 만든 버전과, 같은 기능을 **안전하게 고친** 버전으로 나란히 구성한 보안 실습 프로젝트입니다.
 > 웹 애플리케이션의 대표 취약점 6종을 **직접 공격 → 코드로 방어 → 재검증**하는 흐름으로 정리했습니다.
 >
-> **작성자**: 김가은 · SKT ALEPH AI 인프라보안 과정 수료 후 개인 프로젝트로 기획·구현 (2026.11)
+> **작성자**: 김가은 · 개인 프로젝트로 기획·구현 (2026.11–12)
 > **스택**: PHP 8.2 · MariaDB 11 · Apache · Docker Compose
 
-> **v3 안내** — v2(보안 강화)에 더해 **디자인 리뉴얼**(시안 톤: 종이·매거진, Pretendard+나눔명조)과
-> **가벼운 기능**(카테고리 소설/에세이/시/인문, 나의 기록 마이페이지)을 추가했습니다. **취약점 6종의 취약/방어
-> 로직은 그대로**라 공격 재현·캡처에는 영향이 없습니다(디자인 변경은 CSS·레이아웃·마크업만). 사진은 톤
-> 플레이스홀더이며 자유 이미지로 교체할 수 있습니다. 아래는 v2에서 적용한 보안 강화 요약입니다.
+> **버전 요약** — 버전이 올라가도 **취약점 6종의 취약/방어 로직은 그대로**입니다.
+> - v2: 보완 버전 공통 보안 강화 (DB 계정 분리·`.env`·보안 헤더·세션 분리·비밀번호 재설정 토큰 흐름)
+> - v3: 디자인 리뉴얼(CSS·레이아웃·마크업만), 카테고리·마이페이지
+> - v4: 오류 처리(내부 정보 노출 방지), DB 비밀번호 하드코딩 제거, 로그인·로그아웃 CSRF
+> - v5–v6: **운영·자동화 보안** — 계정 단위 로그인 잠금 + 보안 로그 + fail2ban 자동 IP 차단 ([3-1](#3-1-운영자동화-보안-v5v6))
 >
-> (v2 보안) 취약점 6종은 그대로 두고, 보완 버전·공통 환경의 보안을
-> 추가로 강화했습니다(DB 계정 분리·`.env`·보안 헤더·세션 분리·비밀번호 재설정 토큰 흐름 등).
 > 상세: [`docs/CHANGELOG.md`](docs/CHANGELOG.md) · 분석보고서 [`docs/SECURITY_REPORT.md`](docs/SECURITY_REPORT.md) ·
 > 검증 [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md) · 재현 [`docs/REPRODUCE.md`](docs/REPRODUCE.md).
-> 이 zip에는 바로 동작하는 `.env`가 포함되어 있어 `docker compose up --build`로 바로 실행됩니다
-> (GitHub 등으로 clone한 경우엔 `.env`가 제외되므로 `cp .env.example .env` 후 값을 채우세요).
 
 > **용어·판정 기준(정확도)** — ① 이 랩의 XSS는 **저장형(Stored)** 중심이며, "스크립트 실행 차단(이스케이프)"과
 > "쿠키 접근 차단(HttpOnly)"은 **별개 방어**입니다. ② 비밀번호는 **해시(단방향)**이며 "암호화"가 아닙니다.
@@ -42,6 +39,17 @@
 | IDOR/권한 우회 | 04-idor-before.png | 04-idor-after.png |
 | CSRF | 05-csrf-before.png | 05-csrf-after-token.png |
 | 파일 업로드 RCE | 06-upload-before.png | 06-upload-after.png |
+
+**운영·자동화 보안** (Windows 11 + Docker Desktop 환경, 보완 버전을 `SECURE_PORT=8002`로 실행)
+
+| 항목 | 캡처 |
+|---|---|
+| 로그인 무차별 대입 — 취약: 횟수 제한 없음 / 보완: 5회 실패 후 계정 잠금 | 07-bruteforce-before.png · 07-bruteforce-after.png |
+| 보안 로그 (`LOGIN_FAILED` → `ACCOUNT_LOCKED` → `LOGIN_BLOCKED`) | 07-security-log.png |
+| fail2ban 실시간 차단 — 1~8회 응답, 8번째 실패 직후부터 연결 거부 | 08-fail2ban-realtime.png |
+| fail2ban 탐지·차단 로그 / 차단 중 재공격 / 차단 IP 목록 | 08-fail2ban-ban.png · 08-fail2ban-blocked.png |
+| 실제 방화벽 규칙 (`iptables -S`) | 08-fail2ban-iptables.png |
+| 차단 중에도 일반 사용자(브라우저) 접속 정상 | 08-fail2ban-normal-user.png |
 
 
 ## 0. 이 프로젝트를 만든 이유
@@ -65,7 +73,7 @@
 
 ```
 mitjul-vuln-lab/
-├── docker-compose.yml          # db / vulnerable / secure 3개 서비스
+├── docker-compose.yml          # db / vulnerable / secure / fail2ban (+ attacker: 시연용)
 ├── docker/Dockerfile           # php:8.2-apache + mysqli
 ├── db/init.sql                 # 두 개의 DB 자동 생성 + 시드 (비밀번호 없음)
 ├── db/users.sh                 # .env 값으로 앱 전용 DB 계정 생성 (v4)
@@ -74,7 +82,10 @@ mitjul-vuln-lab/
 ├── app/
 │   ├── vulnerable/             # 취약 버전 (웹루트)  → http://localhost:8001
 │   └── secure/                 # 보완 버전 (웹루트)  → http://localhost:8080
-└── docs/REPRODUCE.md           # 공격 재현 실습 가이드(요약)
+├── fail2ban/                   # fail2ban 감옥(jail.d)·필터(filter.d) 설정 (v6)
+├── attack/bruteforce.sh        # 공격자 역할 스크립트 — docker compose run --rm attacker (v6)
+├── logs/secure/                # 보안 로그 security.log (실행 중 생성, git 제외)
+└── docs/                       # 변경 이력·분석보고서·검증 결과·재현 가이드·캡처
 ```
 
 취약/보완 두 버전은 **화면·기능은 동일**하고, 데이터 접근·출력·권한검사 코드만 다릅니다. 각 서비스는 같은 MariaDB 서버의 **서로 다른 DB**를 쓰기 때문에 서로 간섭하지 않습니다. 화면 우측 상단 배지(`VULNERABLE` / `SECURE`)로 어느 버전인지 구분합니다.
@@ -82,12 +93,12 @@ mitjul-vuln-lab/
 ### 실행
 
 ```bash
-docker compose up --build      # zip에 동작하는 .env 포함 — 바로 실행됨
-# (GitHub에서 clone한 경우에만) cp .env.example .env 후 값 설정
+cp .env.example .env           # 처음 한 번: 값 설정 (GitHub clone에는 .env가 없음)
+docker compose up --build -d   # -d: 백그라운드 실행 (터미널에서 Ctrl+C 해도 서버 유지)
 ```
 
 - 취약 버전: <http://localhost:8001>
-- 보완 버전: <http://localhost:8080>
+- 보완 버전: <http://localhost:8080>  (Windows에서 8080이 예약돼 `ports are not available` 오류가 나면 `.env`의 `SECURE_PORT=8002`)
 
 ```bash
 docker compose down       # 종료 (DB 데이터 유지)
@@ -324,6 +335,30 @@ $stored = bin2hex(random_bytes(16)) . "." . $ext;     // 예측 불가능한 이
 > 추가로 보완 버전은 세션 쿠키 `HttpOnly`/`SameSite` 설정과 로그인 직후 `session_regenerate_id()`(세션 고정 방지)도 함께 적용했습니다.
 
 이 프로젝트의 학습 포인트는 "하나만 막으면 되는" 게 아니라 **입력 검증 → 출력 이스케이프 → 권한 검사 → 요청 위조 방지 → 암호화** 라는 여러 겹의 방어선을 **동시에** 세워야 한다는 점입니다. 2-2(XSS)→2-5(평문)→2-1(SQLi) 처럼 취약점은 서로 연결되어 피해가 커지기 때문입니다.
+
+## 3-1. 운영·자동화 보안 (v5·v6)
+
+웹 코드 취약점을 막은 뒤, **운영 중인 서버가 반복 공격을 스스로 막도록** 두 겹을 더했습니다.
+
+| 단계 | 무엇을 | 어떻게 | 막는 것 |
+|---|---|---|---|
+| 1단계 (앱) | **계정** | 같은 계정 5회 실패 → 15분 잠금 (실패 횟수는 세션이 아닌 DB에 저장) | 한 계정의 비밀번호 무차별 대입 |
+| 1단계 (로그) | 기록 | 모든 로그인 시도를 `security.log`에 `<시각> <이벤트> ip= user=` 형식으로 기록 | 사후 추적, 2단계의 입력 |
+| 2단계 (운영) | **IP** | fail2ban이 로그를 감시 → 같은 IP 10분 내 8회 실패 시 iptables로 10분 차단 | 아이디를 바꿔가며 하는 공격(계정 잠금 우회) |
+
+- 세션 기준으로 세면 hydra 같은 도구가 매 요청을 새 세션으로 보내 카운터가 늘 0이 되므로, **계정(DB) 기준**으로 셉니다.
+- 아이디가 틀렸든 비밀번호가 틀렸든 **같은 오류 문구**를 돌려줘 아이디 존재 여부를 노출하지 않습니다.
+- 취약 버전은 횟수 제한·로그가 없어 **무제한 대입**이 가능합니다(before).
+
+**검증 상태 (2026-12-02, Windows 11 + Docker Desktop):** 1단계 — 5회 실패 후 올바른 비밀번호도 차단, 보안 로그 기록 확인 / 2단계 — 공격 20회가 로그에서 모두 탐지(`Total failed: 20`)되어 172.30.0.66 차단(`Banned IP list`), 차단 중 재공격 20회 전부 연결 거부, 차단 해제 후 새 공격에서는 1~8회째 응답 → **8번째 실패 직후 9회째부터 실시간 차단** 확인. 차단 중에도 브라우저(일반 사용자) 접속은 정상
+
+```bash
+# 2단계 시연
+docker compose run --rm attacker                                     # 공격자(172.30.0.66)가 아이디를 바꿔가며 로그인 시도
+docker exec mitjul-fail2ban fail2ban-client status mitjul-login      # 차단된 IP 확인
+docker exec mitjul-fail2ban iptables -S                              # 실제 방화벽 규칙 확인
+docker exec mitjul-fail2ban fail2ban-client set mitjul-login unbanip 172.30.0.66   # 차단 해제
+```
 
 ---
 

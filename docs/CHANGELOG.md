@@ -62,7 +62,7 @@ ALTER TABLE mitjul_secure.users MODIFY reset_code VARCHAR(255) NULL;
 
 ## 남아 있는(의도적으로 보류한) 항목
 
-신입 포트폴리오 범위를 지키기 위해 아래는 **적용하지 않았고**, 추가 개선 항목으로만 기록합니다:
+실습 범위를 지키기 위해 아래는 **적용하지 않았고**, 추가 개선 항목으로만 기록합니다:
 업로드 파일 웹루트 외부 저장·이미지 재인코딩, 전면 보안 로깅/대시보드, Mailpit 실제 메일,
 자동화 테스트, Docker 네트워크 완전 분리, 로그아웃 GET→POST·로그인 CSRF 토큰. (→ 로그인·로그아웃 CSRF는 v4에서 반영)
 
@@ -139,3 +139,59 @@ ALTER TABLE mitjul_secure.users MODIFY reset_code VARCHAR(255) NULL;
 ## 여전히 보류한 항목
 업로드 파일 웹루트 외부 저장·이미지 재인코딩, Mailpit 실제 메일, Docker 네트워크 완전 분리(현재는 계정·DB·포트 바인딩 분리),
 자동화 테스트, `credits.html`(정적 페이지)의 보안 헤더(PHP를 거치지 않아 CSP 미적용 — 입력·스크립트가 없는 페이지라 보류).
+
+---
+
+# CHANGELOG — v4 → v5 (운영·자동화 보안 1단계: 로그인 무차별 대입 방어 + 보안 로깅)
+
+> 취약 버전은 그대로(무제한 로그인 시도 = before). 보완 버전에만 방어를 추가.
+
+## [보완 11] 로그인 무차별 대입(brute-force) 방어 — secure
+- `db/init.sql`: secure users 테이블에 `failed_attempts`, `locked_until` 컬럼 추가.
+- `app/secure/includes/security.php`(신규): 실패 횟수 상수(5회)·잠금 시간(15분)·IP 추출·보안 로깅·잠금 판정.
+- `app/secure/account/login_process.php`: 계정(DB) 단위 실패 누적 → 5회 시 15분 잠금, 성공 시 초기화. 잠긴 계정은 비밀번호가 맞아도 차단. 아이디 존재 여부는 응답으로 노출하지 않음(일반 오류 통일).
+- `app/secure/account/login.php`: 잠금 안내 메시지(`?error=locked`).
+
+## 보안 이벤트 로깅 (fail2ban 입력)
+- 모든 로그인 시도를 `/var/log/mitjul/security.log`에 한 줄로 기록: `<ISO시각> <이벤트> ip=<IP> user=<아이디>`
+  (이벤트: LOGIN_OK / LOGIN_FAILED / ACCOUNT_LOCKED / LOGIN_BLOCKED)
+- `docker-compose.yml`: secure 컨테이너가 로그 폴더를 생성·권한 설정하고, 호스트 `./logs/secure`로 마운트(학습용 tail 확인·2단계 fail2ban 입력).
+- 로그 경로는 `SECURITY_LOG` 환경변수로 덮을 수 있음.
+
+## 주의
+- DB 스키마가 바뀌었으므로 최초 1회 `docker compose down -v` 후 `up --build` 필요(기존 볼륨엔 새 컬럼이 없음).
+
+## 다음(2단계 예정)
+- fail2ban이 security.log를 감시해 반복 공격 IP를 방화벽에서 자동 차단.
+
+---
+
+# CHANGELOG — v5 → v6 (운영·자동화 보안 2단계: fail2ban 자동 IP 차단)
+
+> 1단계가 **계정**을 지켰다면, 2단계는 **공격하는 IP 자체**를 운영 단에서 자동으로 막는다.
+
+## [보완 12] fail2ban — 보안 로그 기반 자동 차단
+- `docker-compose.yml`: `fail2ban` 서비스 추가 (`crazymax/fail2ban`).
+  - `network_mode: service:secure` — 보완 서버와 네트워크 공간을 공유해, fail2ban 의 iptables 규칙이 보완 서버로 들어오는 트래픽에 바로 적용됨.
+  - `cap_add: NET_ADMIN, NET_RAW` — 방화벽 규칙을 다룰 최소 권한만 부여(privileged 사용 안 함).
+  - 보안 로그는 **읽기 전용(:ro)** 마운트.
+- `fail2ban/filter.d/mitjul-login.conf`: `LOGIN_FAILED`·`LOGIN_BLOCKED` 줄에서 IP 추출.
+- `fail2ban/jail.d/mitjul.conf`: **10분 안에 같은 IP 8회 실패 → 10분 차단**(`iptables-allports`, INPUT 체인).
+  - 호스트(브라우저) 트래픽은 Docker 게이트웨이(172.30.0.1)로 보이므로 시연용 예외(`ignoreip`) 처리.
+
+## 시연 구성
+- 실습망 주소 고정(`labnet` 172.30.0.0/24) — 공격자 IP·게이트웨이를 예측 가능하게.
+- `attacker` 서비스(프로필 `attack`, 평소엔 안 뜸) + `attack/bruteforce.sh`:
+  고정 IP 172.30.0.66 에서 **아이디를 바꿔가며** 로그인 반복(1단계 계정 잠금 우회 시도) → fail2ban 이 IP로 차단.
+
+## 편의
+- 보완 버전 포트를 `.env` 의 `SECURE_PORT` 로 변경 가능(기본 8080). Windows 에서 8080 예약 시 8002 등 사용.
+
+## 주의
+- 네트워크 구성이 바뀌었으므로 처음 한 번은 `docker compose down` 후 `docker compose up --build`.
+- 1단계 로그 형식(`<ISO시각> <이벤트> ip=<IP> user=<아이디>`)이 fail2ban 입력이므로 바꾸면 필터도 같이 수정해야 함.
+
+## v6.1 실행 중 발견·수정
+- 증상: 새 폴더에서 처음 실행하면 fail2ban 이 `Have not found any log file for 'mitjul-login' jail` 오류로 종료 → 자동 재시작 전까지 공격을 못 막음.
+- 원인: 첫 로그인 시도 전에는 `security.log` 파일이 아직 없음.
+- 조치: secure 컨테이너가 시작할 때 로그 파일을 미리 생성(`touch`)하고, 파일이 생긴 뒤에만 healthy 로 표시. fail2ban 은 `condition: service_healthy` 로 그다음에 시작.

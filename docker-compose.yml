@@ -1,13 +1,25 @@
 # 밑줄(Mitjul) 보안 실습 랩 - Docker 구성 (v2)
 # vulnerable(취약) / secure(보완) 두 벌을 같은 DB 서버의 서로 다른 스키마로 띄웁니다.
 #   - 취약 버전:  http://localhost:8001   (127.0.0.1 로만 바인딩 — 외부 노출 안 함)
-#   - 보완 버전:  http://localhost:8080
+#   - 보완 버전:  http://localhost:8080   (.env 의 SECURE_PORT 로 변경 가능 — 8080이 막힌 PC용)
+#
+# [v6] 운영·자동화 보안 2단계
+#   - fail2ban  : 보안 로그(security.log)를 감시해 반복 실패 IP를 보완 서버 방화벽(iptables)에서 자동 차단
+#   - attacker  : 공격자 역할 컨테이너(평소엔 안 뜸).  docker compose run --rm attacker
 #
 # 접속 정보는 .env 에서 주입합니다 (cp .env.example .env 후 값 설정).
 #
 # 실행:  docker compose up --build
 # 종료:  docker compose down          (데이터 유지)
 # 초기화: docker compose down -v       (DB 볼륨까지 삭제 후 재시드)
+
+# [v6] 실습망 주소를 고정 — 공격자 IP(172.30.0.66)와 호스트 게이트웨이(172.30.0.1)를 예측 가능하게
+networks:
+  labnet:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
 
 services:
   db:
@@ -29,6 +41,7 @@ services:
       - ./db/init.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
       - ./db/users.sh:/docker-entrypoint-initdb.d/20-users.sh:ro
     # DB 포트는 외부로 열지 않습니다 (앱 컨테이너에서 내부 네트워크로만 접근).
+    networks: [labnet]
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
@@ -55,6 +68,7 @@ services:
     ports:
       # 127.0.0.1 로만 바인딩 — VMware 밖(실습망 외부)에서 취약 서버에 못 들어오게.
       - "127.0.0.1:8001:80"
+    networks: [labnet]
 
   secure:
     build: ./docker
@@ -73,10 +87,57 @@ services:
       RESET_DEV_MODE: ${RESET_DEV_MODE:-false}
     volumes:
       - ./app/secure:/var/www/html
-    # 업로드 폴더는 호스트에서 마운트되므로 시작할 때 웹 서버 사용자(www-data)에게 쓰기 권한을 맞춰 줌
-    command: ["bash", "-c", "chown -R www-data:www-data /var/www/html/uploads && exec apache2-foreground"]
+      # [보완 11] 보안 로그를 호스트 ./logs/secure 에도 보이게 마운트(2단계 fail2ban·학습용 tail 확인)
+      - ./logs/secure:/var/log/mitjul
+    # 시작 시 업로드 폴더 + 로그 폴더를 www-data 쓰기 권한으로 맞춰 줌
+    # [v6.1] 로그 파일을 미리 만들어 둠 — 파일이 없으면 fail2ban 이 "감시할 로그 없음"으로 시작을 거부함
+    command: ["bash", "-c", "mkdir -p /var/log/mitjul && touch /var/log/mitjul/security.log && chown -R www-data:www-data /var/www/html/uploads /var/log/mitjul && exec apache2-foreground"]
     ports:
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:${SECURE_PORT:-8080}:80"
+    networks: [labnet]
+    # [v6.1] 로그 파일이 준비됐을 때만 '건강함'으로 표시 → fail2ban 은 그 뒤에 시작
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/log/mitjul/security.log"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # [보완 12] fail2ban — 보안 로그를 읽고, 반복 실패 IP를 '보완 서버의 방화벽'에서 차단
+  #  - network_mode: service:secure → 보완 서버와 같은 네트워크 공간을 공유하므로,
+  #    여기서 만든 iptables 규칙이 곧 보완 서버로 들어오는 트래픽에 적용됩니다.
+  #  - NET_ADMIN/NET_RAW → iptables 규칙을 만들 수 있는 최소 권한만 부여(privileged 아님)
+  #  - 로그는 읽기 전용(:ro)으로만 마운트 → fail2ban 이 로그를 조작할 수 없음
+  fail2ban:
+    image: crazymax/fail2ban:latest
+    container_name: mitjul-fail2ban
+    restart: unless-stopped
+    depends_on:
+      secure:
+        condition: service_healthy
+    network_mode: "service:secure"
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      TZ: UTC
+      F2B_LOG_TARGET: STDOUT
+      F2B_LOG_LEVEL: INFO
+      F2B_DB_PURGE_AGE: 1d
+    volumes:
+      - ./fail2ban:/data
+      - ./logs/secure:/var/log/mitjul:ro
+
+  # 공격자 역할(시연용) — 평소엔 뜨지 않고, 아래 명령으로 한 번 실행합니다.
+  #   docker compose run --rm attacker
+  # 계정 잠금을 피하려고 '아이디를 바꿔가며' 보완 서버에 로그인을 반복 시도합니다.
+  attacker:
+    image: curlimages/curl:latest
+    profiles: ["attack"]
+    depends_on: [secure]
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.66
+    volumes:
+      - ./attack:/attack:ro
+    entrypoint: ["sh", "/attack/bruteforce.sh"]
 
 volumes:
   mitjul-db-data:

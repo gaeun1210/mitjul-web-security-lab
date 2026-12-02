@@ -82,6 +82,8 @@ CREATE TABLE users (
     role          VARCHAR(20)  NOT NULL DEFAULT 'member',
     reset_code    VARCHAR(255) NULL,            -- 비밀번호 재설정 인증코드의 '해시'(평문 저장 안 함)
     reset_expires DATETIME     NULL,            -- 인증코드 만료 시각
+    failed_attempts INT        NOT NULL DEFAULT 0,  -- [보완 11] 로그인 연속 실패 횟수(계정 단위)
+    locked_until    DATETIME   NULL,                -- [보완 11] 이 시각까지 로그인 잠금
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

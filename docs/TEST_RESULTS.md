@@ -2,7 +2,7 @@
 
 > **작성 원칙:** 실제로 VM에서 수행해 확인한 항목만 `PASS`로 바꾸세요.
 > 수행 전/미수행 항목은 `NOT TESTED`로 둡니다. 결과가 기대와 다르면 `FAIL`, 일부만 충족하면 `PARTIAL`.
-> 지어낸 결과를 적지 마세요 — 이 문서의 신뢰도가 포트폴리오의 신뢰도입니다.
+> 지어낸 결과를 적지 마세요 — 이 문서의 신뢰도가 곧 이 프로젝트의 신뢰도입니다.
 
 실행 환경: VMware Ubuntu(Kali) · Docker Compose · 취약 `http://localhost:8001` / 보완 `http://localhost:8080`
 수행자: (이름) · 수행일: (YYYY-MM-DD)
@@ -28,7 +28,7 @@
 | secure 재설정: RESET_DEV_MODE 미설정→비활성 안내·코드 노출 0 / true→코드 표시 | PASS | |
 | `users.sh`: 정상 SQL 생성 / 빈 값·따옴표 입력 시 중단 | PASS | `docker_process_sql` 대체 함수로 검사 |
 | 양쪽 10개 페이지 200·PHP 경고 0, secure CSP 헤더 유지 | PASS | 회귀 |
-| 실제 MariaDB 컨테이너에서 `users.sh` 계정 생성 | NOT TESTED | VM에서 `down -v` 후 확인 필요 |
+| 실제 MariaDB 컨테이너에서 `users.sh` 계정 생성 | PASS | 2026-12-02 Docker Desktop 첫 실행 로그: `[users.sh] 앱 DB 계정 생성 완료: mituser_vuln, mituser_secure` |
 | VM 실환경에서 위 항목 재확인 | NOT TESTED | |
 
 ## B. 취약점 6종 — 실제 공격·방어 검증 (VM에서 수행)
@@ -94,3 +94,24 @@ docker exec -it mitjul-db mariadb -u root -prootpass -e "SELECT username,LEFT(pa
 전체 스택(Docker+MariaDB+브라우저+공격 도구) 구동이 필요한 공격 재현은 본 문서 작성 환경에서
 직접 수행하지 못해 `NOT TESTED`로 둔 것입니다. 위 `REPRODUCE.md`·본 문서의 절차대로 VMware Ubuntu에서
 수행하면 각 항목을 PASS로 확정할 수 있습니다.
+
+## F. 운영·자동화 보안 (v5·v6) — 실환경 검증
+
+실행 환경: Windows 11 Pro · Docker Desktop 4.101 (WSL 2) · 취약 `http://localhost:8001` / 보완 `http://localhost:8002` (`SECURE_PORT=8002`)
+수행자: 김가은 · 수행일: 2026-12-02 · 증거 캡처는 `docs/images/07-*`, `08-*`
+
+| # | 항목 | 기대 결과 | 판정 | 증거 |
+|---|---|---|---|---|
+| 07 | 무차별 대입 취약: 틀린 비밀번호 8회 | 잠금 없이 "올바르지 않습니다" 반복 | PASS | 07-bruteforce-before.png |
+| 07 | 무차별 대입 보완: 5회 실패 후 올바른 비밀번호 | 계정 잠금 안내(`?error=locked`) | PASS | 07-bruteforce-after.png |
+| 07 | 보안 로그 기록 | `LOGIN_FAILED`×5 → `ACCOUNT_LOCKED` → `LOGIN_BLOCKED` | PASS | 07-security-log.png |
+| 08 | fail2ban 탐지 | 공격 IP 172.30.0.66 의 실패를 로그에서 모두 탐지 | PASS | 08-fail2ban-ban.png (`Found`×20 → `Ban`) |
+| 08 | fail2ban 실시간 차단 | 8번째 실패 직후부터 연결 거부 | PASS | 08-fail2ban-realtime.png (1~8회 302, 9회째부터 차단) |
+| 08 | 차단 중 재공격 | 20회 전부 연결 거부, `Banned IP list: 172.30.0.66` | PASS | 08-fail2ban-blocked.png |
+| 08 | 방화벽 규칙 생성 | `f2b-mitjul-login` 체인에 172.30.0.66 REJECT | PASS | 08-fail2ban-iptables.png |
+| 08 | 일반 사용자 영향 없음 | 차단 중에도 브라우저 접속 정상 | PASS | 08-fail2ban-normal-user.png |
+| 08 | 컨테이너 재시작 후 차단 유지 | 재시작 뒤 `Currently banned: 1` | PASS | 터미널 확인 (08-fail2ban-iptables.png 상단) |
+| 08 | v6.1 시작 순서 수정 | 새 폴더 첫 실행에서 fail2ban 이 공격 전에 시작 | PASS | fail2ban 로그: 11:09:25 시작 → 11:10:46 첫 탐지 |
+
+> 발견·수정한 문제: v6 첫 실행 때 `security.log` 가 없어 fail2ban 이 시작에 실패(`Have not found any log file`)하고 자동 재시작 전까지 공격을 놓침 → v6.1 에서 로그 파일 사전 생성 + healthcheck 로 시작 순서 보장.
+

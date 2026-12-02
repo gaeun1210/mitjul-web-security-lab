@@ -12,3 +12,10 @@ app/secure/uploads/*
 .DS_Store
 Thumbs.db
 *~
+
+# 실행 중 생성되는 보안 로그
+logs/secure/
+
+# fail2ban 실행 중 생성되는 차단 기록 DB
+fail2ban/db/*
+!fail2ban/db/.gitkeep

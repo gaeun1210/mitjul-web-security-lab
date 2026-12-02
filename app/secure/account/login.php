@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__ . "/../includes/db.php";
 require_once __DIR__ . "/../includes/auth.php";
-$error      = isset($_GET['error']);
+$locked     = (($_GET['error'] ?? '') === 'locked');   // [보완 11] 잠금 안내
+$error      = isset($_GET['error']) && !$locked;
 $registered = isset($_GET['registered']);
 $resetDone  = isset($_GET['reset']);
 require_once __DIR__ . "/../includes/header.php";
@@ -19,6 +20,7 @@ require_once __DIR__ . "/../includes/header.php";
       <?php if ($registered): ?><div class="alert alert-ok">가입이 완료됐어요. 로그인해 주세요.</div><?php endif; ?>
       <?php if ($resetDone): ?><div class="alert alert-ok">비밀번호가 변경되었습니다. 새 비밀번호로 로그인해 주세요.</div><?php endif; ?>
       <?php if ($error): ?><div class="alert alert-error">아이디 또는 비밀번호가 올바르지 않습니다.</div><?php endif; ?>
+      <?php if ($locked): ?><div class="alert alert-error">로그인 시도가 너무 많아 계정이 일시적으로 잠겼습니다. 잠시 후 다시 시도해 주세요.</div><?php endif; ?>
       <form method="post" action="login_process.php">
         <?php echo csrf_field(); /* [보완 4] 로그인 요청도 우리 화면에서 온 것만 받음 */ ?>
         <div class="field"><label>아이디</label><input name="username" required></div>
