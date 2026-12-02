@@ -83,7 +83,7 @@ curl -i http://localhost:8001/ | grep -i set-cookie
 curl -i http://localhost:8080/ | grep -i set-cookie
 
 # DB 계정 최소권한(거부돼야 정상)
-docker exec -it mitjul-db mariadb -u mituser_secure -psecure_db_pw_2026 -e "USE mitjul_vuln; SELECT 1;"
+docker exec -it mitjul-db mariadb -u mituser_secure -p -e "USE mitjul_vuln; SELECT 1;"   # 비밀번호는 .env 의 SECURE_DB_PASS 를 입력
 
 # 보완 DB 비밀번호가 해시인지
 docker exec -it mitjul-db mariadb -u root -prootpass -e "SELECT username,LEFT(password,7) FROM mitjul_secure.users;"
